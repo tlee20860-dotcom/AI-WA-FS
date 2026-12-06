@@ -171,7 +171,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="供款年期 (年)" required>
+            <el-form-item label="總供款年期 (年)" required>
               <el-input-number v-model="form.total_years" :min="1" style="width: 100%" />
             </el-form-item>
           </el-col>
@@ -193,7 +193,7 @@
           </el-col>
         </el-row>
 
-        <!-- 🆕 保費調漲與續期紀錄 -->
+        <!-- 續期 / 保費調漲設定 -->
         <div class="premium-history-section">
           <div class="section-header">
             <span class="title">📈 續期 / 保費調漲設定 (選填)</span>
@@ -221,7 +221,7 @@
                 />
               </div>
               <div class="input-group">
-                <label>年期 (年)</label>
+                <label>階段年期 (年)</label>
                 <el-input-number v-model="item.years" :min="1" style="width: 100%" />
               </div>
             </div>
@@ -273,22 +273,19 @@ const currentYearMonth = computed(() => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 })
 
-// 🆕 共用函式：取得保單在指定年月的月均金額 (判斷區間)
+// 取得保單在指定年月的月均金額 (支援多區間)
 const getPolicyMonthlyAmount = (policy, targetYM) => {
   if (!policy || !targetYM) return 0
   
-  // 預設使用主檔
   let applicableAmount = Number(policy.premium_amount) || 0
   
   if (policy.premium_history && Array.isArray(policy.premium_history)) {
-    // 確保是由舊到新排序
     const sortedPeriods = [...policy.premium_history].sort((a, b) => {
       const ymA = a.start_month || `${a.year}-01`;
       const ymB = b.start_month || `${b.year}-01`;
       return ymA.localeCompare(ymB);
     });
     
-    // 從最後一個往前找，找出「小於等於 targetYM」的最近一次設定
     for (let i = sortedPeriods.length - 1; i >= 0; i--) {
       const period = sortedPeriods[i];
       const periodYM = period.start_month || `${period.year}-01`;
@@ -306,15 +303,9 @@ const getPolicyMonthlyAmount = (policy, targetYM) => {
   return applicableAmount
 }
 
-// 計算總期數（主檔年期 + 續期年期）
+// 🆕 總期數永遠只看主檔的「供款年期」
 const getTotalPeriods = (p) => {
-  let totalYears = Number(p.total_years) || 1;
-  if (p.premium_history && Array.isArray(p.premium_history)) {
-    p.premium_history.forEach(h => {
-      totalYears += Number(h.years) || 1;
-    });
-  }
-  return totalYears * 12;
+  return (Number(p.total_years) || 1) * 12;
 }
 
 // 計算當本月總供款額 (排除已供滿保單)
@@ -348,7 +339,7 @@ const getCurrentMonthlyAmount = (p) => {
   return getPolicyMonthlyAmount(p, currentYearMonth.value)
 }
 
-// 🆕 計算結束年月
+// 計算結束年月
 const getEndMonth = (item) => {
   if (!item.start_month || !item.years) return '';
   const [y, m] = item.start_month.split('-').map(Number);
@@ -623,6 +614,6 @@ onMounted(() => fetchData())
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/InsuranceView.vue
-V: 1794019000
+V: 1794025000
 W: ai-wa-fs-002
 ═══ -->
