@@ -424,6 +424,17 @@ const sortedExpenses = computed(() => {
   })
 })
 
+// 🆕 計算整體總期數（包含續期區間）
+const getOverallTotalPeriods = (p) => {
+  let totalPeriods = (Number(p.total_years) || 1) * 12;
+  if (p.premium_history && Array.isArray(p.premium_history)) {
+    p.premium_history.forEach(h => {
+      totalPeriods += (Number(h.years) || 1) * 12;
+    });
+  }
+  return totalPeriods;
+}
+
 // 取得保單在指定年月的月均金額 (支援多區間)
 const getPolicyMonthlyAmount = (policy, targetYM) => {
   if (!policy || !targetYM) return 0
@@ -452,11 +463,6 @@ const getPolicyMonthlyAmount = (policy, targetYM) => {
     return Math.round(applicableAmount / 12)
   }
   return applicableAmount
-}
-
-// 🆕 總期數永遠只看主檔的「供款年期」
-const getTotalPeriods = (p) => {
-  return (Number(p.total_years) || 1) * 12;
 }
 
 // 計算期數
@@ -506,7 +512,7 @@ const allPendingItems = computed(() => {
     if (ip.status !== '已轉') {
       const p = policyMap[ip.policy_id]
       if (p) {
-        const totalPeriods = getTotalPeriods(p)
+        const totalPeriods = getOverallTotalPeriods(p)
         const paidCount = policyPaidCounts.value[p.id] || 0
         
         if (paidCount >= totalPeriods) return
@@ -676,7 +682,7 @@ const submitReconcile = async () => {
   }
 }
 
-// 自動補齊所有保單的歷史與當月繳費紀錄
+// 🆕 自動補齊所有保單的歷史與當月繳費紀錄
 const autoSyncInsurance = async () => {
   try {
     const [polRes, ipRes] = await Promise.all([
@@ -699,7 +705,7 @@ const autoSyncInsurance = async () => {
       if (!p.start_date) return
       const start = new Date(p.start_date)
       let current = new Date(start.getFullYear(), start.getMonth(), 1)
-      const maxPeriods = getTotalPeriods(p) // 🆕 使用主檔年期作為上限
+      const maxPeriods = getOverallTotalPeriods(p) // 🆕 包含續期的所有期數
       let count = 0
 
       while (current <= end && count < maxPeriods) {
@@ -997,6 +1003,6 @@ onMounted(() => fetchData())
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/SettlementView.vue
-V: 1794026000
+V: 1794028000
 W: ai-wa-fs-002
 ═══ -->
