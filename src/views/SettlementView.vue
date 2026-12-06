@@ -400,7 +400,7 @@ const formatDate = (datetime) => {
   return datetime.split('T')[0]
 }
 
-// 🆕 排序後的收入紀錄
+// 排序後的收入紀錄
 const sortedIncomes = computed(() => {
   const list = [...rawIncomes.value]
   return list.sort((a, b) => {
@@ -412,7 +412,7 @@ const sortedIncomes = computed(() => {
   })
 })
 
-// 🆕 排序後的支出紀錄
+// 排序後的支出紀錄
 const sortedExpenses = computed(() => {
   const list = [...rawExpenses.value]
   return list.sort((a, b) => {
@@ -633,9 +633,67 @@ const submitReconcile = async () => {
   }
 }
 
+// 🆕 自動補齊所有保單的歷史與當月繳費紀錄
+const autoSyncInsurance = async () => {
+  try {
+    const [polRes, ipRes] = await Promise.all([
+      supabase.from('insurance_policies').select('*'),
+      supabase.from('insurance_payments').select('policy_id, year_month')
+    ])
+    
+    if (polRes.error || !polRes.data) return
+
+    const policiesList = polRes.data
+    const existingPayments = ipRes.data || []
+    
+    // 建立一個 Set 來快速查找現有紀錄
+    const existingSet = new Set(existingPayments.map(p => `${p.policy_id}_${p.year_month}`))
+    
+    const toInsert = []
+    const now = new Date()
+    const end = new Date(now.getFullYear(), now.getMonth(), 1)
+
+    policiesList.forEach(p => {
+      if (!p.start_date) return
+      const start = new Date(p.start_date)
+      let current = new Date(start.getFullYear(), start.getMonth(), 1)
+      const maxPeriods = p.total_years * 12
+      let count = 0
+
+      while (current <= end && count < maxPeriods) {
+        const yyyy = current.getFullYear()
+        const mm = String(current.getMonth() + 1).padStart(2, '0')
+        const ym = `${yyyy}-${mm}`
+        
+        if (!existingSet.has(`${p.id}_${ym}`)) {
+          toInsert.push({
+            policy_id: p.id,
+            year_month: ym,
+            status: '未轉'
+          })
+        }
+        
+        current.setMonth(current.getMonth() + 1)
+        count++
+      }
+    })
+
+    if (toInsert.length > 0) {
+      const { error } = await supabase.from('insurance_payments').insert(toInsert)
+      if (error) console.error('自動補齊保險待辦失敗', error)
+      else console.log(`自動補齊了 ${toInsert.length} 筆保險待辦`)
+    }
+  } catch (err) {
+    console.error('自動補齊保險邏輯錯誤', err)
+  }
+}
+
 const fetchData = async () => {
   loading.value = true
   try {
+    // 🆕 在抓取資料前，先自動補齊保險待辦
+    await autoSyncInsurance()
+
     const [incRes, expRes, ipRes, polRes, mRes, cRes, balRes] = await Promise.all([
       supabase.from('incomes').select('*').order('year_month', { ascending: false }),
       supabase.from('expenses').select('*').order('year_month', { ascending: false }),
@@ -899,6 +957,6 @@ onMounted(() => fetchData())
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/SettlementView.vue
-V: 1794011000
+V: 1794012000
 W: ai-wa-fs-002
 ═══ -->
