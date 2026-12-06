@@ -121,14 +121,34 @@ const pendingExpense = ref(0)
 const processedInsurance = ref(0)
 const pendingInsurance = ref(0)
 
-// 原始資料 (用於分類統計)
+// 原始資料 (用於分類統計與動態保費計算)
 const rawExpenses = ref([])
+const rawPolicies = ref([])
 
 // 彈窗狀態
 const categoryDialogVisible = ref(false)
 
 // 計算實際總支出 (已處理 + 已轉)
 const totalProcessed = computed(() => processedExpense.value + processedInsurance.value)
+
+// 🆕 取得保單在指定年月的月均金額
+const getPolicyMonthlyAmount = (policy, targetYM) => {
+  if (!policy || !targetYM) return 0
+  const targetYear = parseInt(targetYM.split('-')[0])
+  
+  let totalAmount = Number(policy.premium_amount) || 0
+  if (policy.premium_history && Array.isArray(policy.premium_history)) {
+    const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
+    if (history) {
+      totalAmount = Number(history.amount)
+    }
+  }
+
+  if (policy.payment_freq === '年繳') {
+    return Math.round(totalAmount / 12)
+  }
+  return totalAmount
+}
 
 // 分類統計
 const categoryStats = computed(() => {
@@ -164,7 +184,7 @@ const fetchData = async () => {
       supabase.from('incomes').select('amount').eq('year_month', selectedMonth.value),
       supabase.from('expenses').select('amount, status, category_name').eq('year_month', selectedMonth.value),
       supabase.from('insurance_payments').select('policy_id, status').eq('year_month', selectedMonth.value),
-      supabase.from('insurance_policies').select('id, monthly_average')
+      supabase.from('insurance_policies').select('*')
     ])
 
     if (incRes.error) throw incRes.error
@@ -189,21 +209,21 @@ const fetchData = async () => {
       }
     })
 
-    // 3. 計算保險支出
-    const policyMap = {}
-    if (polRes.data) {
-      polRes.data.forEach(p => { policyMap[p.id] = Number(p.monthly_average) })
-    }
-
+    // 3. 計算保險支出 (動態保費)
+    rawPolicies.value = polRes.data || []
     processedInsurance.value = 0
     pendingInsurance.value = 0
+    
     if (insPayRes.data) {
       insPayRes.data.forEach(item => {
-        const amount = policyMap[item.policy_id] || 0
-        if (item.status === '已轉') {
-          processedInsurance.value += amount
-        } else {
-          pendingInsurance.value += amount
+        const p = rawPolicies.value.find(x => x.id === item.policy_id)
+        if (p) {
+          const amount = getPolicyMonthlyAmount(p, selectedMonth.value)
+          if (item.status === '已轉') {
+            processedInsurance.value += amount
+          } else {
+            pendingInsurance.value += amount
+          }
         }
       })
     }
@@ -246,9 +266,7 @@ onMounted(() => {
   box-shadow: 0 4px 20px -2px rgba(0,0,0,0.05);
   transition: transform 0.2s, box-shadow 0.2s;
 }
-.stat-card.clickable {
-  cursor: pointer;
-}
+.stat-card.clickable { cursor: pointer; }
 .stat-card.clickable:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 25px -5px rgba(0,0,0,0.08) !important;
@@ -299,6 +317,6 @@ onMounted(() => {
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/CashflowView.vue
-V: 1794009000
+V: 1794015000
 W: ai-wa-fs-002
 ═══ -->
