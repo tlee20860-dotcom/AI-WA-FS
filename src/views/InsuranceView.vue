@@ -202,17 +202,20 @@
           <div v-if="form.premium_history.length === 0" class="empty-history">
             無調整紀錄，將持續使用基礎保費。
           </div>
-          <div v-for="(item, index) in form.premium_history" :key="index" class="history-row">
-            <el-date-picker 
-              v-model="item.year" 
-              type="year" 
-              placeholder="年份" 
-              value-format="YYYY"
-              style="width: 110px"
-            />
-            <span class="label">年起，年繳總額為</span>
-            <el-input-number v-model="item.amount" :min="0" :step="100" style="width: 120px" />
-            <el-button type="danger" link @click="removePremiumHistory(index)">刪除</el-button>
+          
+          <div v-for="(item, index) in form.premium_history" :key="index" class="history-item">
+            <div class="history-inputs">
+              <el-date-picker 
+                v-model="item.year" 
+                type="year" 
+                placeholder="年份" 
+                value-format="YYYY"
+                class="year-picker"
+              />
+              <span class="label-text">年起，年繳總額為</span>
+              <el-input-number v-model="item.amount" :min="0" :step="100" class="amount-input" />
+            </div>
+            <el-button type="danger" link class="delete-btn" @click="removePremiumHistory(index)">刪除</el-button>
           </div>
         </div>
         
@@ -250,12 +253,11 @@ const currentYearMonth = computed(() => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 })
 
-// 🆕 共用函式：取得保單在指定年月的月均金額
+// 共用函式：取得保單在指定年月的月均金額
 const getPolicyMonthlyAmount = (policy, targetYM) => {
   if (!policy || !targetYM) return 0
   const targetYear = parseInt(targetYM.split('-')[0])
   
-  // 尋找該年度的調整紀錄
   let totalAmount = Number(policy.premium_amount) || 0
   if (policy.premium_history && Array.isArray(policy.premium_history)) {
     const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
@@ -264,7 +266,6 @@ const getPolicyMonthlyAmount = (policy, targetYM) => {
     }
   }
 
-  // 依據頻率平攤
   if (policy.payment_freq === '年繳') {
     return Math.round(totalAmount / 12)
   }
@@ -313,7 +314,7 @@ const form = ref({
   payment_freq: '月繳', 
   premium_amount: 0, 
   type: 'normal',
-  premium_history: [] // 🆕
+  premium_history: []
 })
 
 const computedBaseMonthly = computed(() => {
@@ -322,10 +323,9 @@ const computedBaseMonthly = computed(() => {
     : (form.value.premium_amount || 0)
 })
 
-// 🆕 歷年保費調整操作
+// 歷年保費調整操作
 const addPremiumHistory = () => {
   form.value.premium_history.push({ year: '', amount: 0 })
-  // 依年份排序
   form.value.premium_history.sort((a, b) => (a.year || '').localeCompare(b.year || ''))
 }
 
@@ -459,9 +459,9 @@ const submitForm = async () => {
     total_years: form.value.total_years, 
     payment_freq: form.value.payment_freq,
     premium_amount: form.value.premium_amount, 
-    monthly_average: computedBaseMonthly.value, // 保留舊欄位作為 Base
+    monthly_average: computedBaseMonthly.value, 
     type: form.value.type,
-    premium_history: cleanHistory // 🆕
+    premium_history: cleanHistory
   }
 
   if (isEdit.value) {
@@ -536,13 +536,59 @@ onMounted(() => fetchData())
 .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .section-header .title { font-weight: 600; color: #334155; font-size: 14px; }
 .empty-history { font-size: 13px; color: #94A3B8; }
-.history-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.history-row .label { font-size: 13px; }
+
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  background: #ffffff;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+.history-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+.year-picker { width: 100px; flex-shrink: 0; }
+.label-text { font-size: 13px; color: #64748b; flex-shrink: 0; }
+.amount-input { width: 120px; flex-shrink: 0; }
+.delete-btn { flex-shrink: 0; }
+
 .ml-2 { margin-left: 8px; }
+
+/* 手機端優化 */
+@media (max-width: 768px) {
+  .history-item {
+    flex-direction: column;
+    align-items: stretch;
+    position: relative;
+    padding-top: 30px;
+  }
+  .history-inputs {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .year-picker, .amount-input {
+    width: 100% !important;
+  }
+  .delete-btn {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    margin: 0;
+  }
+}
 </style>
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/InsuranceView.vue
-V: 1794013000
+V: 1794018000
 W: ai-wa-fs-002
 ═══ -->
