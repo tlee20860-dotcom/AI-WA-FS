@@ -46,7 +46,7 @@
         </el-card>
       </el-col>
       
-      <!-- 🆕 年度總支出 (可點擊) -->
+      <!-- 年度總支出 (可點擊) -->
       <el-col :xs="24" :sm="8" class="mb-mobile">
         <el-card shadow="never" class="stat-card expense-card clickable" @click="openYearlyExpenseDialog">
           <div class="stat-icon"><el-icon><Bottom /></el-icon></div>
@@ -107,7 +107,7 @@
       </div>
     </el-card>
 
-    <!-- 🆕 年度支出分類明細彈窗 -->
+    <!-- 年度支出分類明細彈窗 -->
     <el-dialog 
       v-model="categoryDialogVisible" 
       :title="`${currentYear} 年 支出分類明細`" 
@@ -159,11 +159,30 @@ const allTimeExpense = ref(0)
 const annualData = ref([])
 const activeMonthsCount = ref(0)
 
-// 🆕 用於分類統計的原始資料 (只存當前年度的所有支出)
+// 用於分類統計的原始資料
 const rawExpenses = ref([])
 const categoryDialogVisible = ref(false)
 
 const currentYear = new Date().getFullYear()
+
+// 🆕 取得保單在指定年月的月均金額
+const getPolicyMonthlyAmount = (policy, targetYM) => {
+  if (!policy || !targetYM) return 0
+  const targetYear = parseInt(targetYM.split('-')[0])
+  
+  let totalAmount = Number(policy.premium_amount) || 0
+  if (policy.premium_history && Array.isArray(policy.premium_history)) {
+    const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
+    if (history) {
+      totalAmount = Number(history.amount)
+    }
+  }
+
+  if (policy.payment_freq === '年繳') {
+    return Math.round(totalAmount / 12)
+  }
+  return totalAmount
+}
 
 // 家庭總餘額推算
 const totalBalance = computed(() => {
@@ -184,7 +203,7 @@ const currentYearIncome = computed(() => currentYearData.value.income)
 const currentYearExpense = computed(() => currentYearData.value.expense)
 const currentYearNet = computed(() => currentYearData.value.net)
 
-// 🆕 分類統計 (計算已處理、未處理與總計)
+// 分類統計
 const categoryStats = computed(() => {
   const grouped = {}
   rawExpenses.value.forEach(exp => {
@@ -201,7 +220,6 @@ const categoryStats = computed(() => {
     grouped[cat].total += amount
   })
   
-  // 轉為陣列並按總金額大到小排序
   return Object.values(grouped).sort((a, b) => b.total - a.total)
 })
 
@@ -227,13 +245,12 @@ const fetchDashboardData = async () => {
     latestBalanceRecord.value = balData
     const baseYM = balData ? balData.year_month : '0000-00'
 
-    // 2. 抓取所有收支紀錄
-    // 為了分類統計，這裡抓取「全部」的支出，不再只限已處理
+    // 2. 抓取所有收支紀錄與保單
     const [incRes, expRes, insRes, polRes] = await Promise.all([
       supabase.from('incomes').select('year_month, amount'),
       supabase.from('expenses').select('year_month, amount, status, category_name'),
       supabase.from('insurance_payments').select('year_month, policy_id').eq('status', '已轉'),
-      supabase.from('insurance_policies').select('id, monthly_average')
+      supabase.from('insurance_policies').select('*')
     ])
 
     if (incRes.error) throw incRes.error
@@ -241,7 +258,7 @@ const fetchDashboardData = async () => {
 
     const policyMap = {}
     if (polRes.data) {
-      polRes.data.forEach(p => { policyMap[p.id] = Number(p.monthly_average) })
+      polRes.data.forEach(p => { policyMap[p.id] = p })
     }
 
     // 初始化前後 2 年的資料結構
@@ -281,12 +298,10 @@ const fetchDashboardData = async () => {
         const amount = Number(item.amount)
         const y = parseInt(item.year_month.split('-')[0])
 
-        // 收集當前年度的所有支出，用於彈窗分類統計
         if (y === currentYear) {
           rawExpenses.value.push(item)
         }
 
-        // 年度總支出與餘額推算，只算已處理
         if (item.status === '已處理') {
           if (item.year_month >= baseYM) {
             allTimeExpense.value += amount
@@ -300,11 +315,12 @@ const fetchDashboardData = async () => {
       })
     }
 
-    // 5. 計算保險支出 (已轉)
+    // 5. 計算保險支出 (已轉) - 🆕 支援歷年保費
     if (insRes.data) {
       insRes.data.forEach(item => {
         if (!item.year_month) return
-        const amount = policyMap[item.policy_id] || 0
+        const p = policyMap[item.policy_id]
+        const amount = p ? getPolicyMonthlyAmount(p, item.year_month) : 0
         
         if (item.year_month >= baseYM) {
           allTimeExpense.value += amount
@@ -427,6 +443,6 @@ onMounted(() => {
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/DashboardView.vue
-V: 1794010000
+V: 1794017000
 W: ai-wa-fs-002
 ═══ -->
