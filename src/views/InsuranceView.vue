@@ -59,11 +59,11 @@
             </div>
             <div class="info-row">
               <span class="label">本期月均</span>
-              <span class="value text-blue">HK$ {{ p.monthly_average.toLocaleString() }}</span>
+              <span class="value text-blue">HK$ {{ getCurrentMonthlyAmount(p).toLocaleString() }}</span>
             </div>
             <div class="info-row">
               <span class="label">繳費方式</span>
-              <span class="value">{{ p.payment_freq }} (HK$ {{ p.premium_amount.toLocaleString() }})</span>
+              <span class="value">{{ p.payment_freq }}</span>
             </div>
             
             <div class="progress-area">
@@ -114,10 +114,6 @@
                 <span class="value">{{ p.holder_name || '家庭共用' }}</span>
               </div>
               <div class="info-row">
-                <span class="label">原月均</span>
-                <span class="value">HK$ {{ p.monthly_average.toLocaleString() }}</span>
-              </div>
-              <div class="info-row">
                 <span class="label">總期數</span>
                 <span class="value">{{ p.total_years * 12 }} 期</span>
               </div>
@@ -141,7 +137,7 @@
     </div>
 
     <!-- 新增/編輯保單彈窗 -->
-    <el-dialog v-model="dialogVisible" :title="isEdit ? '編輯保單' : '新增保單'" width="90%" max-width="500px" :close-on-click-modal="false">
+    <el-dialog v-model="dialogVisible" :title="isEdit ? '編輯保單' : '新增保單'" width="90%" max-width="550px" :close-on-click-modal="false">
       <el-form :model="form" label-position="top">
         <el-form-item label="保單名稱" required>
           <el-input v-model="form.name" placeholder="例如：宏利儲蓄保險" />
@@ -191,15 +187,38 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item :label="`繳費金額 (${form.payment_freq})`" required>
+            <el-form-item :label="`基礎保費金額 (${form.payment_freq})`" required>
               <el-input-number v-model="form.premium_amount" :min="0" style="width: 100%" />
             </el-form-item>
           </el-col>
         </el-row>
+
+        <!-- 🆕 歷年保費調整區塊 -->
+        <div class="premium-history-section">
+          <div class="section-header">
+            <span class="title">📈 歷年保費調整 (選填)</span>
+            <el-button type="primary" link size="small" @click="addPremiumHistory">+ 新增調整</el-button>
+          </div>
+          <div v-if="form.premium_history.length === 0" class="empty-history">
+            無調整紀錄，將持續使用基礎保費。
+          </div>
+          <div v-for="(item, index) in form.premium_history" :key="index" class="history-row">
+            <el-date-picker 
+              v-model="item.year" 
+              type="year" 
+              placeholder="年份" 
+              value-format="YYYY"
+              style="width: 110px"
+            />
+            <span class="label">年起，年繳總額為</span>
+            <el-input-number v-model="item.amount" :min="0" :step="100" style="width: 120px" />
+            <el-button type="danger" link @click="removePremiumHistory(index)">刪除</el-button>
+          </div>
+        </div>
         
-        <div v-if="form.premium_amount > 0" class="preview-box">
+        <div v-if="computedBaseMonthly > 0" class="preview-box">
           <el-icon><InfoFilled /></el-icon>
-          <span>系統將自動平攤：每月約 <strong>HK$ {{ computedMonthlyAverage.toLocaleString() }}</strong></span>
+          <span>基礎平攤：每月約 <strong>HK$ {{ computedBaseMonthly.toLocaleString() }}</strong></span>
         </div>
       </el-form>
       <template #footer>
@@ -231,9 +250,30 @@ const currentYearMonth = computed(() => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 })
 
-// 本月總供款額 (排除已供滿保單)
+// 🆕 共用函式：取得保單在指定年月的月均金額
+const getPolicyMonthlyAmount = (policy, targetYM) => {
+  if (!policy || !targetYM) return 0
+  const targetYear = parseInt(targetYM.split('-')[0])
+  
+  // 尋找該年度的調整紀錄
+  let totalAmount = Number(policy.premium_amount) || 0
+  if (policy.premium_history && Array.isArray(policy.premium_history)) {
+    const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
+    if (history) {
+      totalAmount = Number(history.amount)
+    }
+  }
+
+  // 依據頻率平攤
+  if (policy.payment_freq === '年繳') {
+    return Math.round(totalAmount / 12)
+  }
+  return totalAmount
+}
+
+// 計算當本月總供款額 (排除已供滿保單)
 const monthlyTotal = computed(() => {
-  return activePolicies.value.reduce((sum, p) => sum + Number(p.monthly_average), 0)
+  return activePolicies.value.reduce((sum, p) => sum + getPolicyMonthlyAmount(p, currentYearMonth.value), 0)
 })
 
 // 計算進度：已轉筆數 / 總期數
@@ -248,23 +288,50 @@ const getProgress = (p) => {
   }
 }
 
-// 🆕 分類保單：供款中 / 已供滿
+// 分類保單：供款中 / 已供滿
 const activePolicies = computed(() => {
-  return policies.value.filter(p => {
-    const progress = getProgress(p)
-    return progress.pct < 100
-  })
+  return policies.value.filter(p => getProgress(p).pct < 100)
 })
 
 const completedPolicies = computed(() => {
-  return policies.value.filter(p => {
-    const progress = getProgress(p)
-    return progress.pct >= 100
-  })
+  return policies.value.filter(p => getProgress(p).pct >= 100)
 })
 
-const form = ref({ id: null, name: '', company: '', holder_name: '', start_date: '', total_years: 10, payment_freq: '月繳', premium_amount: 0, type: 'normal' })
-const computedMonthlyAverage = computed(() => form.value.payment_freq === '年繳' ? Math.round((form.value.premium_amount || 0) / 12) : (form.value.premium_amount || 0))
+// 取得當前月份的月均 (用於卡片顯示)
+const getCurrentMonthlyAmount = (p) => {
+  return getPolicyMonthlyAmount(p, currentYearMonth.value)
+}
+
+// 表單狀態
+const form = ref({ 
+  id: null, 
+  name: '', 
+  company: '', 
+  holder_name: '', 
+  start_date: '', 
+  total_years: 10, 
+  payment_freq: '月繳', 
+  premium_amount: 0, 
+  type: 'normal',
+  premium_history: [] // 🆕
+})
+
+const computedBaseMonthly = computed(() => {
+  return form.value.payment_freq === '年繳' 
+    ? Math.round((form.value.premium_amount || 0) / 12) 
+    : (form.value.premium_amount || 0)
+})
+
+// 🆕 歷年保費調整操作
+const addPremiumHistory = () => {
+  form.value.premium_history.push({ year: '', amount: 0 })
+  // 依年份排序
+  form.value.premium_history.sort((a, b) => (a.year || '').localeCompare(b.year || ''))
+}
+
+const removePremiumHistory = (index) => {
+  form.value.premium_history.splice(index, 1)
+}
 
 const fetchData = async () => {
   loading.value = true
@@ -290,14 +357,21 @@ const fetchData = async () => {
 const openAddDialog = () => {
   isEdit.value = false
   const defaultHolder = members.value.length > 0 ? members.value[0].name : ''
-  form.value = { id: null, name: '', company: '', holder_name: defaultHolder, start_date: new Date().toISOString().split('T')[0], total_years: 10, payment_freq: '月繳', premium_amount: 0, type: 'normal' }
+  form.value = { 
+    id: null, name: '', company: '', holder_name: defaultHolder, 
+    start_date: new Date().toISOString().split('T')[0], total_years: 10, 
+    payment_freq: '月繳', premium_amount: 0, type: 'normal', premium_history: [] 
+  }
   dialogVisible.value = true
 }
 
 const handleCommand = (command, policy) => {
   if (command === 'edit') {
     isEdit.value = true
-    form.value = { ...policy }
+    form.value = { 
+      ...policy,
+      premium_history: Array.isArray(policy.premium_history) ? [...policy.premium_history] : []
+    }
     dialogVisible.value = true
   } else if (command === 'delete') {
     deletePolicy(policy.id, policy.name)
@@ -316,7 +390,7 @@ const deletePolicy = async (id, name) => {
   }
 }
 
-// 自動比對並補齊歷史繳費紀錄 (加入總期數上限)
+// 自動比對並補齊歷史繳費紀錄
 const syncInsurancePayments = async (policy) => {
   if (!policy || !policy.start_date) return
   
@@ -324,14 +398,13 @@ const syncInsurancePayments = async (policy) => {
     const start = new Date(policy.start_date)
     const now = new Date()
     
-    // 收集需要的年月
     const requiredMonths = []
     let current = new Date(start.getFullYear(), start.getMonth(), 1)
     const end = new Date(now.getFullYear(), now.getMonth(), 1)
     const maxPeriods = policy.total_years * 12
     
     while (current <= end) {
-      if (requiredMonths.length >= maxPeriods) break // 🆕 達到總期數即停止生成
+      if (requiredMonths.length >= maxPeriods) break
       
       const yyyy = current.getFullYear()
       const mm = String(current.getMonth() + 1).padStart(2, '0')
@@ -341,7 +414,6 @@ const syncInsurancePayments = async (policy) => {
 
     if (requiredMonths.length === 0) return
 
-    // 查詢現有紀錄
     const { data: existingData, error: fetchErr } = await supabase
       .from('insurance_payments')
       .select('year_month')
@@ -350,8 +422,6 @@ const syncInsurancePayments = async (policy) => {
     if (fetchErr) throw fetchErr
 
     const existingMonths = new Set((existingData || []).map(d => d.year_month))
-    
-    // 比對缺失的月份
     const missingMonths = requiredMonths.filter(m => !existingMonths.has(m))
 
     if (missingMonths.length > 0) {
@@ -375,6 +445,12 @@ const submitForm = async () => {
   
   submitting.value = true
   
+  // 清理空白的歷年調整
+  const cleanHistory = form.value.premium_history
+    .filter(h => h.year && h.amount > 0)
+    .map(h => ({ year: String(h.year), amount: Number(h.amount) }))
+    .sort((a, b) => a.year.localeCompare(b.year))
+
   const payload = {
     name: form.value.name, 
     company: form.value.company, 
@@ -383,12 +459,12 @@ const submitForm = async () => {
     total_years: form.value.total_years, 
     payment_freq: form.value.payment_freq,
     premium_amount: form.value.premium_amount, 
-    monthly_average: computedMonthlyAverage.value,
-    type: form.value.type
+    monthly_average: computedBaseMonthly.value, // 保留舊欄位作為 Base
+    type: form.value.type,
+    premium_history: cleanHistory // 🆕
   }
 
   if (isEdit.value) {
-    // 更新
     const { error } = await supabase.from('insurance_policies').update(payload).eq('id', form.value.id)
     if (error) {
       ElMessage.error('更新失敗：' + error.message)
@@ -399,7 +475,6 @@ const submitForm = async () => {
       fetchData()
     }
   } else {
-    // 新增保單
     const familyId = '00000000-0000-0000-0000-000000000001'
     const { data: newPolicy, error } = await supabase.from('insurance_policies').insert([{
       family_id: familyId,
@@ -456,11 +531,18 @@ onMounted(() => fetchData())
 .completed-card .progress-area { background: #F1F5F9; border: none; }
 .preview-box { background: #EEF2FF; color: #6366F1; padding: 12px 16px; border-radius: 12px; display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 12px; }
 
+/* 🆕 歷年保費調整區塊 */
+.premium-history-section { margin-top: 16px; background: #F8FAFC; padding: 16px; border-radius: 12px; border: 1px solid #E2E8F0; }
+.section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.section-header .title { font-weight: 600; color: #334155; font-size: 14px; }
+.empty-history { font-size: 13px; color: #94A3B8; }
+.history-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.history-row .label { font-size: 13px; }
 .ml-2 { margin-left: 8px; }
 </style>
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/InsuranceView.vue
-V: 1794003000
+V: 1794013000
 W: ai-wa-fs-002
 ═══ -->
