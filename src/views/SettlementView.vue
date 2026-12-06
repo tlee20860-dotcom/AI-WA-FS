@@ -424,6 +424,25 @@ const sortedExpenses = computed(() => {
   })
 })
 
+// 🆕 取得保單在指定年月的月均金額
+const getPolicyMonthlyAmount = (policy, targetYM) => {
+  if (!policy || !targetYM) return 0
+  const targetYear = parseInt(targetYM.split('-')[0])
+  
+  let totalAmount = Number(policy.premium_amount) || 0
+  if (policy.premium_history && Array.isArray(policy.premium_history)) {
+    const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
+    if (history) {
+      totalAmount = Number(history.amount)
+    }
+  }
+
+  if (policy.payment_freq === '年繳') {
+    return Math.round(totalAmount / 12)
+  }
+  return totalAmount
+}
+
 // 計算期數
 const getPeriodNumber = (startDateStr, targetYearMonth) => {
   if (!startDateStr || !targetYearMonth) return ''
@@ -471,18 +490,19 @@ const allPendingItems = computed(() => {
     if (ip.status !== '已轉') {
       const p = policyMap[ip.policy_id]
       if (p) {
-        // 檢查是否已供滿
         const totalPeriods = p.total_years * 12
         const paidCount = policyPaidCounts.value[p.id] || 0
         
-        // 如果已轉筆數 >= 總期數，代表已供滿，強制忽略此筆未轉紀錄
         if (paidCount >= totalPeriods) return
 
         const period = getPeriodNumber(p.start_date, ip.year_month)
+        // 🆕 動態取得金額
+        const amount = getPolicyMonthlyAmount(p, ip.year_month)
+        
         items.push({
           id: `ins_${ip.id}`, realId: ip.id, type: 'insurance',
           year_month: ip.year_month, name: `保險供款：${p.name} (第 ${period} 期)`, payer: p.holder_name || '家庭共用',
-          category: '保險', amount: Number(p.monthly_average), created_at: ip.created_at
+          category: '保險', amount: amount, created_at: ip.created_at
         })
       }
     }
@@ -511,10 +531,13 @@ const allProcessedItems = computed(() => {
       const p = policyMap[ip.policy_id]
       if (p) {
         const period = getPeriodNumber(p.start_date, ip.year_month)
+        // 🆕 動態取得金額
+        const amount = getPolicyMonthlyAmount(p, ip.year_month)
+
         items.push({
           id: `ins_${ip.id}`, realId: ip.id, type: 'insurance',
           year_month: ip.year_month, name: `保險供款：${p.name} (第 ${period} 期)`, payer: p.holder_name || '家庭共用',
-          amount: Number(p.monthly_average)
+          amount: amount
         })
       }
     }
@@ -554,9 +577,16 @@ const reconcileData = computed(() => {
     
     const mInc = rawIncomes.value.filter(x => x.year_month === month).reduce((sum, x) => sum + Number(x.amount), 0)
     const mExp = rawExpenses.value.filter(x => x.year_month === month && x.status === '已處理').reduce((sum, x) => sum + Number(x.amount), 0)
+    
     const policyMap = {}
-    policies.value.forEach(p => { policyMap[p.id] = Number(p.monthly_average) })
-    const mIns = rawInsurancePayments.value.filter(x => x.year_month === month && x.status === '已轉').reduce((sum, x) => sum + (policyMap[x.policy_id] || 0), 0)
+    policies.value.forEach(p => { policyMap[p.id] = p })
+    
+    // 🆕 保險金額動態計算
+    const mIns = rawInsurancePayments.value.filter(x => x.year_month === month && x.status === '已轉').reduce((sum, x) => {
+      const p = policyMap[x.policy_id]
+      return sum + (p ? getPolicyMonthlyAmount(p, month) : 0)
+    }, 0)
+    
     const totalExpense = mExp + mIns
     
     const balanceRecord = rawBalances.value.find(b => b.year_month === month)
@@ -633,7 +663,7 @@ const submitReconcile = async () => {
   }
 }
 
-// 🆕 自動補齊所有保單的歷史與當月繳費紀錄
+// 自動補齊所有保單的歷史與當月繳費紀錄
 const autoSyncInsurance = async () => {
   try {
     const [polRes, ipRes] = await Promise.all([
@@ -646,7 +676,6 @@ const autoSyncInsurance = async () => {
     const policiesList = polRes.data
     const existingPayments = ipRes.data || []
     
-    // 建立一個 Set 來快速查找現有紀錄
     const existingSet = new Set(existingPayments.map(p => `${p.policy_id}_${p.year_month}`))
     
     const toInsert = []
@@ -681,7 +710,6 @@ const autoSyncInsurance = async () => {
     if (toInsert.length > 0) {
       const { error } = await supabase.from('insurance_payments').insert(toInsert)
       if (error) console.error('自動補齊保險待辦失敗', error)
-      else console.log(`自動補齊了 ${toInsert.length} 筆保險待辦`)
     }
   } catch (err) {
     console.error('自動補齊保險邏輯錯誤', err)
@@ -691,7 +719,6 @@ const autoSyncInsurance = async () => {
 const fetchData = async () => {
   loading.value = true
   try {
-    // 🆕 在抓取資料前，先自動補齊保險待辦
     await autoSyncInsurance()
 
     const [incRes, expRes, ipRes, polRes, mRes, cRes, balRes] = await Promise.all([
@@ -957,6 +984,6 @@ onMounted(() => fetchData())
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/SettlementView.vue
-V: 1794012000
+V: 1794014000
 W: ai-wa-fs-002
 ═══ -->
