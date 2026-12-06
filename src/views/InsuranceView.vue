@@ -115,7 +115,7 @@
               </div>
               <div class="info-row">
                 <span class="label">總期數</span>
-                <span class="value">{{ p.total_years * 12 }} 期</span>
+                <span class="value">{{ getTotalPeriods(p) }} 期</span>
               </div>
               
               <div class="progress-area">
@@ -193,10 +193,10 @@
           </el-col>
         </el-row>
 
-        <!-- 🆕 歷年保費調整區塊 -->
+        <!-- 🆕 保費調漲與續期紀錄 -->
         <div class="premium-history-section">
           <div class="section-header">
-            <span class="title">📈 歷年保費調整 (選填)</span>
+            <span class="title">📈 續期 / 保費調漲設定 (選填)</span>
             <el-button type="primary" link size="small" @click="addPremiumHistory">+ 新增調整</el-button>
           </div>
           <div v-if="form.premium_history.length === 0" class="empty-history">
@@ -204,18 +204,38 @@
           </div>
           
           <div v-for="(item, index) in form.premium_history" :key="index" class="history-item">
-            <div class="history-inputs">
-              <el-date-picker 
-                v-model="item.year" 
-                type="year" 
-                placeholder="年份" 
-                value-format="YYYY"
-                class="year-picker"
-              />
-              <span class="label-text">年起，年繳總額為</span>
-              <el-input-number v-model="item.amount" :min="0" :step="100" class="amount-input" />
+            <div class="history-header">
+              <span class="history-title">第 {{ index + 2 }} 階段</span>
+              <el-button type="danger" link size="small" class="delete-btn" @click="removePremiumHistory(index)">刪除</el-button>
             </div>
-            <el-button type="danger" link class="delete-btn" @click="removePremiumHistory(index)">刪除</el-button>
+            
+            <div class="history-inputs">
+              <div class="input-group">
+                <label>開始年月</label>
+                <el-date-picker 
+                  v-model="item.start_month" 
+                  type="month" 
+                  placeholder="YYYY-MM" 
+                  value-format="YYYY-MM"
+                  style="width: 100%"
+                />
+              </div>
+              <div class="input-group">
+                <label>年期 (年)</label>
+                <el-input-number v-model="item.years" :min="1" style="width: 100%" />
+              </div>
+            </div>
+
+            <div class="history-inputs mt-10">
+              <div class="input-group">
+                <label>該區間總保費</label>
+                <el-input-number v-model="item.total_amount" :min="0" :step="100" style="width: 100%" />
+              </div>
+            </div>
+
+            <div class="history-footer" v-if="item.start_month && item.years">
+              本區間：{{ item.start_month }} ~ {{ getEndMonth(item) }}
+            </div>
           </div>
         </div>
         
@@ -253,23 +273,48 @@ const currentYearMonth = computed(() => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 })
 
-// 共用函式：取得保單在指定年月的月均金額
+// 🆕 共用函式：取得保單在指定年月的月均金額 (判斷區間)
 const getPolicyMonthlyAmount = (policy, targetYM) => {
   if (!policy || !targetYM) return 0
-  const targetYear = parseInt(targetYM.split('-')[0])
   
-  let totalAmount = Number(policy.premium_amount) || 0
+  // 預設使用主檔
+  let applicableAmount = Number(policy.premium_amount) || 0
+  
   if (policy.premium_history && Array.isArray(policy.premium_history)) {
-    const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
-    if (history) {
-      totalAmount = Number(history.amount)
+    // 確保是由舊到新排序
+    const sortedPeriods = [...policy.premium_history].sort((a, b) => {
+      const ymA = a.start_month || `${a.year}-01`;
+      const ymB = b.start_month || `${b.year}-01`;
+      return ymA.localeCompare(ymB);
+    });
+    
+    // 從最後一個往前找，找出「小於等於 targetYM」的最近一次設定
+    for (let i = sortedPeriods.length - 1; i >= 0; i--) {
+      const period = sortedPeriods[i];
+      const periodYM = period.start_month || `${period.year}-01`;
+      
+      if (targetYM >= periodYM) {
+        applicableAmount = Number(period.total_amount || period.amount) || 0;
+        break; 
+      }
     }
   }
 
   if (policy.payment_freq === '年繳') {
-    return Math.round(totalAmount / 12)
+    return Math.round(applicableAmount / 12)
   }
-  return totalAmount
+  return applicableAmount
+}
+
+// 計算總期數（主檔年期 + 續期年期）
+const getTotalPeriods = (p) => {
+  let totalYears = Number(p.total_years) || 1;
+  if (p.premium_history && Array.isArray(p.premium_history)) {
+    p.premium_history.forEach(h => {
+      totalYears += Number(h.years) || 1;
+    });
+  }
+  return totalYears * 12;
 }
 
 // 計算當本月總供款額 (排除已供滿保單)
@@ -281,7 +326,7 @@ const monthlyTotal = computed(() => {
 const getProgress = (p) => {
   const policyPayments = payments.value.filter(pay => pay.policy_id === p.id)
   const paidCount = policyPayments.filter(pay => pay.status === '已轉').length
-  const totalPeriods = p.total_years * 12
+  const totalPeriods = getTotalPeriods(p)
   const pct = totalPeriods > 0 ? Math.min(100, Math.round((paidCount / totalPeriods) * 100)) : 0
   return {
     text: `${paidCount} / ${totalPeriods} 期 (${pct}%)`,
@@ -301,6 +346,14 @@ const completedPolicies = computed(() => {
 // 取得當前月份的月均 (用於卡片顯示)
 const getCurrentMonthlyAmount = (p) => {
   return getPolicyMonthlyAmount(p, currentYearMonth.value)
+}
+
+// 🆕 計算結束年月
+const getEndMonth = (item) => {
+  if (!item.start_month || !item.years) return '';
+  const [y, m] = item.start_month.split('-').map(Number);
+  const end = new Date(y, m - 1 + item.years * 12 - 1, 1);
+  return `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}`;
 }
 
 // 表單狀態
@@ -323,10 +376,9 @@ const computedBaseMonthly = computed(() => {
     : (form.value.premium_amount || 0)
 })
 
-// 歷年保費調整操作
+// 新增與移除續期區間
 const addPremiumHistory = () => {
-  form.value.premium_history.push({ year: '', amount: 0 })
-  form.value.premium_history.sort((a, b) => (a.year || '').localeCompare(b.year || ''))
+  form.value.premium_history.push({ start_month: '', years: 1, total_amount: 0 })
 }
 
 const removePremiumHistory = (index) => {
@@ -401,7 +453,7 @@ const syncInsurancePayments = async (policy) => {
     const requiredMonths = []
     let current = new Date(start.getFullYear(), start.getMonth(), 1)
     const end = new Date(now.getFullYear(), now.getMonth(), 1)
-    const maxPeriods = policy.total_years * 12
+    const maxPeriods = getTotalPeriods(policy)
     
     while (current <= end) {
       if (requiredMonths.length >= maxPeriods) break
@@ -445,11 +497,15 @@ const submitForm = async () => {
   
   submitting.value = true
   
-  // 清理空白的歷年調整
+  // 清理空白的續期紀錄
   const cleanHistory = form.value.premium_history
-    .filter(h => h.year && h.amount > 0)
-    .map(h => ({ year: String(h.year), amount: Number(h.amount) }))
-    .sort((a, b) => a.year.localeCompare(b.year))
+    .filter(h => h.start_month && h.years > 0 && h.total_amount > 0)
+    .map(h => ({ 
+      start_month: h.start_month, 
+      years: Number(h.years), 
+      total_amount: Number(h.total_amount) 
+    }))
+    .sort((a, b) => a.start_month.localeCompare(b.start_month))
 
   const payload = {
     name: form.value.name, 
@@ -461,7 +517,7 @@ const submitForm = async () => {
     premium_amount: form.value.premium_amount, 
     monthly_average: computedBaseMonthly.value, 
     type: form.value.type,
-    premium_history: cleanHistory
+    premium_history: cleanHistory 
   }
 
   if (isEdit.value) {
@@ -469,7 +525,7 @@ const submitForm = async () => {
     if (error) {
       ElMessage.error('更新失敗：' + error.message)
     } else {
-      await syncInsurancePayments({ id: form.value.id, start_date: form.value.start_date, total_years: form.value.total_years })
+      await syncInsurancePayments({ id: form.value.id, start_date: form.value.start_date, total_years: form.value.total_years, premium_history: cleanHistory })
       ElMessage.success('✅ 保單已更新')
       dialogVisible.value = false
       fetchData()
@@ -531,64 +587,42 @@ onMounted(() => fetchData())
 .completed-card .progress-area { background: #F1F5F9; border: none; }
 .preview-box { background: #EEF2FF; color: #6366F1; padding: 12px 16px; border-radius: 12px; display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 12px; }
 
-/* 🆕 歷年保費調整區塊 */
+/* 續期區塊 */
 .premium-history-section { margin-top: 16px; background: #F8FAFC; padding: 16px; border-radius: 12px; border: 1px solid #E2E8F0; }
 .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .section-header .title { font-weight: 600; color: #334155; font-size: 14px; }
 .empty-history { font-size: 13px; color: #94A3B8; }
 
 .history-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
   background: #ffffff;
-  padding: 10px;
-  border-radius: 8px;
+  padding: 16px;
+  border-radius: 12px;
   border: 1px solid #e2e8f0;
+  margin-bottom: 12px;
 }
-.history-inputs {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex: 1;
+.history-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.history-title { font-weight: 600; color: #6366F1; font-size: 14px; }
+.delete-btn { padding: 0; }
+
+.history-inputs { display: flex; gap: 12px; }
+.input-group { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.input-group label { font-size: 13px; color: #64748b; }
+.mt-10 { margin-top: 10px; }
+
+.history-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+  font-size: 13px;
+  color: #10B981;
+  font-weight: 600;
 }
-.year-picker { width: 100px; flex-shrink: 0; }
-.label-text { font-size: 13px; color: #64748b; flex-shrink: 0; }
-.amount-input { width: 120px; flex-shrink: 0; }
-.delete-btn { flex-shrink: 0; }
 
 .ml-2 { margin-left: 8px; }
-
-/* 手機端優化 */
-@media (max-width: 768px) {
-  .history-item {
-    flex-direction: column;
-    align-items: stretch;
-    position: relative;
-    padding-top: 30px;
-  }
-  .history-inputs {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-  .year-picker, .amount-input {
-    width: 100% !important;
-  }
-  .delete-btn {
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    margin: 0;
-  }
-}
 </style>
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/InsuranceView.vue
-V: 1794018000
+V: 1794019000
 W: ai-wa-fs-002
 ═══ -->
