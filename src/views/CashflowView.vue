@@ -131,23 +131,34 @@ const categoryDialogVisible = ref(false)
 // 計算實際總支出 (已處理 + 已轉)
 const totalProcessed = computed(() => processedExpense.value + processedInsurance.value)
 
-// 🆕 取得保單在指定年月的月均金額
+// 🆕 取得保單在指定年月的月均金額 (支援多區間)
 const getPolicyMonthlyAmount = (policy, targetYM) => {
   if (!policy || !targetYM) return 0
-  const targetYear = parseInt(targetYM.split('-')[0])
   
-  let totalAmount = Number(policy.premium_amount) || 0
+  let applicableAmount = Number(policy.premium_amount) || 0
+  
   if (policy.premium_history && Array.isArray(policy.premium_history)) {
-    const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
-    if (history) {
-      totalAmount = Number(history.amount)
+    const sortedPeriods = [...policy.premium_history].sort((a, b) => {
+      const ymA = a.start_month || `${a.year}-01`;
+      const ymB = b.start_month || `${b.year}-01`;
+      return ymA.localeCompare(ymB);
+    });
+    
+    for (let i = sortedPeriods.length - 1; i >= 0; i--) {
+      const period = sortedPeriods[i];
+      const periodYM = period.start_month || `${period.year}-01`;
+      
+      if (targetYM >= periodYM) {
+        applicableAmount = Number(period.total_amount || period.amount) || 0;
+        break; 
+      }
     }
   }
 
   if (policy.payment_freq === '年繳') {
-    return Math.round(totalAmount / 12)
+    return Math.round(applicableAmount / 12)
   }
-  return totalAmount
+  return applicableAmount
 }
 
 // 分類統計
@@ -317,6 +328,6 @@ onMounted(() => {
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/CashflowView.vue
-V: 1794015000
+V: 1794021000
 W: ai-wa-fs-002
 ═══ -->
