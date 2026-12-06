@@ -101,11 +101,40 @@ const viewTitle = computed(() => {
     : `${selectedYear.value} 年 ${parseInt(selectedMonth.value)} 月`
 })
 
-// 保留這些變數是為了下方表格的「底部總計列」
 const totalIncome = computed(() => monthlyData.value.reduce((sum, item) => sum + item.income, 0))
 const totalExpense = computed(() => monthlyData.value.reduce((sum, item) => sum + item.expense, 0))
 const totalInsurance = computed(() => monthlyData.value.reduce((sum, item) => sum + item.insurance, 0))
 const netBalance = computed(() => totalIncome.value - totalExpense.value - totalInsurance.value)
+
+// 🆕 取得保單在指定年月的月均金額 (支援多區間)
+const getPolicyMonthlyAmount = (policy, targetYM) => {
+  if (!policy || !targetYM) return 0
+  
+  let applicableAmount = Number(policy.premium_amount) || 0
+  
+  if (policy.premium_history && Array.isArray(policy.premium_history)) {
+    const sortedPeriods = [...policy.premium_history].sort((a, b) => {
+      const ymA = a.start_month || `${a.year}-01`;
+      const ymB = b.start_month || `${b.year}-01`;
+      return ymA.localeCompare(ymB);
+    });
+    
+    for (let i = sortedPeriods.length - 1; i >= 0; i--) {
+      const period = sortedPeriods[i];
+      const periodYM = period.start_month || `${period.year}-01`;
+      
+      if (targetYM >= periodYM) {
+        applicableAmount = Number(period.total_amount || period.amount) || 0;
+        break; 
+      }
+    }
+  }
+
+  if (policy.payment_freq === '年繳') {
+    return Math.round(applicableAmount / 12)
+  }
+  return applicableAmount
+}
 
 const fetchData = async () => {
   loading.value = true
@@ -133,9 +162,6 @@ const fetchData = async () => {
     policies.value = polRes.data || []
     rawBalances.value = balRes.data || []
 
-    const policyMap = {}
-    policies.value.forEach(p => { policyMap[p.id] = Number(p.monthly_average) })
-
     let tempData = []
     if (viewMode.value === 'year') {
       tempData = Array.from({ length: 12 }, (_, i) => ({
@@ -161,9 +187,14 @@ const fetchData = async () => {
       if (tempData[idx]) tempData[idx].expense += Number(item.amount)
     })
 
+    // 🆕 保險金額動態計算
+    const policyMap = {}
+    policies.value.forEach(p => { policyMap[p.id] = p })
+
     rawInsurancePayments.value.forEach(item => {
       const idx = getMonthIndex(item.year_month)
-      const amount = policyMap[item.policy_id] || 0
+      const p = policyMap[item.policy_id]
+      const amount = p ? getPolicyMonthlyAmount(p, item.year_month) : 0
       if (tempData[idx]) tempData[idx].insurance += amount
     })
 
@@ -239,16 +270,18 @@ const exportExcel = async () => {
       })
     })
 
+    // 🆕 動態計算保險金額
     rawInsurancePayments.value.forEach(ip => {
       const p = policyMap[ip.policy_id]
       if (p) {
+        const amount = getPolicyMonthlyAmount(p, ip.year_month)
         allItems.push({
           year_month: ip.year_month,
           type: '保險',
           payer: p.holder_name || '家庭共用',
           name: `保險供款：${p.name}`,
           category: '保險',
-          amount: Number(p.monthly_average),
+          amount: amount,
           status: '已轉'
         })
       }
@@ -308,7 +341,6 @@ const exportExcel = async () => {
         grandIncome += subtotalIncome
         grandExpense += subtotalExpense
 
-        // 🆕 寫入「收入小計」
         if (subtotalIncome > 0) {
           const incSubtotalRow = ws.addRow({
             year_month: '', type: '', payer: '', name: `${payer} 收入小計`, category: '', amount: subtotalIncome, status: ''
@@ -316,12 +348,11 @@ const exportExcel = async () => {
           ws.mergeCells(`A${currentRow}:D${currentRow}`)
           incSubtotalRow.getCell(4).alignment = { horizontal: 'right' }
           incSubtotalRow.getCell(6).alignment = { horizontal: 'right' }
-          incSubtotalRow.font = { bold: true, color: { argb: 'FF10B981' } } // 綠色
+          incSubtotalRow.font = { bold: true, color: { argb: 'FF10B981' } }
           incSubtotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } }
           currentRow++
         }
 
-        // 🆕 寫入「支出小計」
         if (subtotalExpense > 0) {
           const expSubtotalRow = ws.addRow({
             year_month: '', type: '', payer: '', name: `${payer} 支出小計`, category: '', amount: subtotalExpense, status: ''
@@ -329,13 +360,13 @@ const exportExcel = async () => {
           ws.mergeCells(`A${currentRow}:D${currentRow}`)
           expSubtotalRow.getCell(4).alignment = { horizontal: 'right' }
           expSubtotalRow.getCell(6).alignment = { horizontal: 'right' }
-          expSubtotalRow.font = { bold: true, color: { argb: 'FFEF4444' } } // 紅色
+          expSubtotalRow.font = { bold: true, color: { argb: 'FFEF4444' } }
           expSubtotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF2F2' } }
           currentRow++
         }
       }
 
-      // 🆕 寫入全局總計
+      // 全局總計
       const totalIncomeRow = ws.addRow({
         year_month: '', type: '', payer: '', name: `${title}總收入`, category: '', amount: grandIncome, status: ''
       })
@@ -435,6 +466,6 @@ onMounted(() => fetchData())
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/AnnualReportView.vue
-V: 1794006000
+V: 1794024000
 W: ai-wa-fs-002
 ═══ -->
