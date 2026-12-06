@@ -113,6 +113,25 @@ const currentMemberName = ref('')
 const currentMemberExpenses = ref([])
 const dialogTotalExpense = ref(0)
 
+// 🆕 取得保單在指定年月的月均金額
+const getPolicyMonthlyAmount = (policy, targetYM) => {
+  if (!policy || !targetYM) return 0
+  const targetYear = parseInt(targetYM.split('-')[0])
+  
+  let totalAmount = Number(policy.premium_amount) || 0
+  if (policy.premium_history && Array.isArray(policy.premium_history)) {
+    const history = policy.premium_history.find(h => parseInt(h.year) === targetYear)
+    if (history) {
+      totalAmount = Number(history.amount)
+    }
+  }
+
+  if (policy.payment_freq === '年繳') {
+    return Math.round(totalAmount / 12)
+  }
+  return totalAmount
+}
+
 // 計算每位成員的統計
 const memberStats = computed(() => {
   if (members.value.length === 0) return []
@@ -143,11 +162,11 @@ const memberStats = computed(() => {
       }
     })
 
-    // 3. 保險平攤 (名下保單的月均總和)
+    // 3. 保險平攤 (名下保單的月均總和，支援歷年調整)
     let insurance = 0
     policies.value.forEach(p => {
       if (p.holder_name === mName) {
-        insurance += Number(p.monthly_average)
+        insurance += getPolicyMonthlyAmount(p, selectedMonth.value)
       }
     })
 
@@ -209,7 +228,7 @@ const openExpenseDialog = (memberName) => {
   currentMemberExpenses.value = Object.entries(grouped).map(([category, amount]) => {
     total += amount
     return { category, amount }
-  }).sort((a, b) => b.amount - a.amount) // 按金額大到小排序
+  }).sort((a, b) => b.amount - a.amount)
 
   dialogTotalExpense.value = total
   expenseDialogVisible.value = true
@@ -341,6 +360,6 @@ onMounted(() => {
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/MemberReportView.vue
-V: 1794008000
+V: 1794016000
 W: ai-wa-fs-002
 ═══ -->
