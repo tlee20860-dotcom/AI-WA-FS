@@ -115,13 +115,13 @@
               </div>
               <div class="info-row">
                 <span class="label">總期數</span>
-                <span class="value">{{ getTotalPeriods(p) }} 期</span>
+                <span class="value">{{ getOverallTotalPeriods(p) }} 期</span>
               </div>
               
               <div class="progress-area">
                 <div class="info-row" style="margin-bottom: 6px;">
                   <span class="label">供款進度</span>
-                  <span class="value">{{ getProgress(p).text }}</span>
+                  <span class="value">{{ getOverallPaidCount(p) }} / {{ getOverallTotalPeriods(p) }} 期 (100%)</span>
                 </div>
                 <el-progress 
                   :percentage="100" 
@@ -171,7 +171,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="總供款年期 (年)" required>
+            <el-form-item label="主檔年期 (年)" required>
               <el-input-number v-model="form.total_years" :min="1" style="width: 100%" />
             </el-form-item>
           </el-col>
@@ -303,35 +303,90 @@ const getPolicyMonthlyAmount = (policy, targetYM) => {
   return applicableAmount
 }
 
-// 🆕 總期數永遠只看主檔的「供款年期」
-const getTotalPeriods = (p) => {
-  return (Number(p.total_years) || 1) * 12;
+// 🆕 計算整體總期數（用於判斷是否完全結束）
+const getOverallTotalPeriods = (p) => {
+  let totalPeriods = (Number(p.total_years) || 1) * 12;
+  if (p.premium_history && Array.isArray(p.premium_history)) {
+    p.premium_history.forEach(h => {
+      totalPeriods += (Number(h.years) || 1) * 12;
+    });
+  }
+  return totalPeriods;
 }
 
-// 計算當本月總供款額 (排除已供滿保單)
-const monthlyTotal = computed(() => {
-  return activePolicies.value.reduce((sum, p) => sum + getPolicyMonthlyAmount(p, currentYearMonth.value), 0)
-})
+// 🆕 計算整體已繳筆數
+const getOverallPaidCount = (p) => {
+  return payments.value.filter(pay => pay.policy_id === p.id && pay.status === '已轉').length;
+}
 
-// 計算進度：已轉筆數 / 總期數
+// 🆕 計算「當前區間」的進度
 const getProgress = (p) => {
-  const policyPayments = payments.value.filter(pay => pay.policy_id === p.id)
-  const paidCount = policyPayments.filter(pay => pay.status === '已轉').length
-  const totalPeriods = getTotalPeriods(p)
-  const pct = totalPeriods > 0 ? Math.min(100, Math.round((paidCount / totalPeriods) * 100)) : 0
+  const currentYM = currentYearMonth.value
+  const overallPaid = getOverallPaidCount(p)
+  const overallTotal = getOverallTotalPeriods(p)
+
+  // 如果已經全部繳完
+  if (overallPaid >= overallTotal) {
+    return { text: `${overallPaid} / ${overallTotal} 期 (100%)`, pct: 100 }
+  }
+
+  // 找出當前所屬的區間
+  let currentStartMonth = p.start_date ? p.start_date.slice(0, 7) : currentYM
+  let currentYears = Number(p.total_years) || 1
+  
+  if (p.premium_history && Array.isArray(p.premium_history)) {
+    const sortedPeriods = [...p.premium_history].sort((a, b) => {
+      const ymA = a.start_month || `${a.year}-01`;
+      const ymB = b.start_month || `${b.year}-01`;
+      return ymA.localeCompare(ymB);
+    });
+    
+    for (let i = 0; i < sortedPeriods.length; i++) {
+      const period = sortedPeriods[i];
+      const periodYM = period.start_month || `${period.year}-01`;
+      
+      // 如果當前時間大於等於該區間開始時間，表示當前可能在此區間或之後
+      if (currentYM >= periodYM) {
+        currentStartMonth = periodYM
+        currentYears = Number(period.years) || 1
+      }
+    }
+  }
+
+  // 計算該區間的已繳筆數
+  const periodTotal = currentYears * 12
+  let periodPaid = 0
+
+  payments.value.forEach(pay => {
+    if (pay.policy_id === p.id && pay.status === '已轉') {
+      if (pay.year_month >= currentStartMonth && pay.year_month <= currentYM) {
+        periodPaid++
+      }
+    }
+  })
+
+  // 防呆：如果算出來超過上限就顯示滿
+  periodPaid = Math.min(periodPaid, periodTotal)
+  const pct = periodTotal > 0 ? Math.round((periodPaid / periodTotal) * 100) : 0
+
   return {
-    text: `${paidCount} / ${totalPeriods} 期 (${pct}%)`,
+    text: `${periodPaid} / ${periodTotal} 期 (${pct}%)`,
     pct: pct
   }
 }
 
 // 分類保單：供款中 / 已供滿
 const activePolicies = computed(() => {
-  return policies.value.filter(p => getProgress(p).pct < 100)
+  return policies.value.filter(p => getOverallPaidCount(p) < getOverallTotalPeriods(p))
 })
 
 const completedPolicies = computed(() => {
-  return policies.value.filter(p => getProgress(p).pct >= 100)
+  return policies.value.filter(p => getOverallPaidCount(p) >= getOverallTotalPeriods(p))
+})
+
+// 計算當本月總供款額 (排除已供滿保單)
+const monthlyTotal = computed(() => {
+  return activePolicies.value.reduce((sum, p) => sum + getPolicyMonthlyAmount(p, currentYearMonth.value), 0)
 })
 
 // 取得當前月份的月均 (用於卡片顯示)
@@ -444,7 +499,7 @@ const syncInsurancePayments = async (policy) => {
     const requiredMonths = []
     let current = new Date(start.getFullYear(), start.getMonth(), 1)
     const end = new Date(now.getFullYear(), now.getMonth(), 1)
-    const maxPeriods = getTotalPeriods(policy)
+    const maxPeriods = getOverallTotalPeriods(policy)
     
     while (current <= end) {
       if (requiredMonths.length >= maxPeriods) break
@@ -488,7 +543,6 @@ const submitForm = async () => {
   
   submitting.value = true
   
-  // 清理空白的續期紀錄
   const cleanHistory = form.value.premium_history
     .filter(h => h.start_month && h.years > 0 && h.total_amount > 0)
     .map(h => ({ 
@@ -614,6 +668,6 @@ onMounted(() => fetchData())
 
 <!-- ═══ EOF ═══
 F: AI-WA-FS/src/views/InsuranceView.vue
-V: 1794025000
+V: 1794027000
 W: ai-wa-fs-002
 ═══ -->
